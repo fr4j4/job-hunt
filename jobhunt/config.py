@@ -145,7 +145,9 @@ class IaConfig:
     local_concurrency: int = 2       # threads IA locales (patrón worker_ia/consume_lote)
     # --- Backend alterno: CLI instalada en vez de la API HTTP (spec: docs/IA-CLI.md) ---
     backend: str = "api"             # api | claude_cli | antigravity_cli
-    cli_bin: str = ""                # ruta/nombre del binario ("" = claude / antigravity del PATH)
+    cli_bin: str = ""                # ruta genérica del binario (fallback de las dos siguientes)
+    claude_bin: str = ""             # IA_CLAUDE_BIN: ejecutable de claude ("" = PATH o ~/.local/bin)
+    agy_bin: str = ""                # IA_AGY_BIN: ejecutable de agy ("" = PATH o ~/.local/bin)
     cli_model: str = ""              # modelo para la CLI ("" = el default de la CLI)
     cli_timeout: int = 300           # segundos por llamada a la CLI
     cli_retries: int = 1
@@ -408,6 +410,8 @@ def load_config(env_file: Path | None = None) -> Config:
         local_concurrency=max(1, min(6, _env_int("IA_LOCAL_CONCURRENCY", 2))),
         backend=_env("IA_BACKEND", "api").strip().lower() or "api",
         cli_bin=_env("IA_CLI_BIN", "").strip(),
+        claude_bin=_env("IA_CLAUDE_BIN", "").strip(),
+        agy_bin=_env("IA_AGY_BIN", "").strip(),
         cli_model=_env("IA_CLI_MODEL", "").strip(),
         cli_timeout=_env_int("IA_CLI_TIMEOUT", 300),
         cli_retries=_env_int("IA_CLI_RETRIES", 1),

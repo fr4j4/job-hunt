@@ -18,7 +18,9 @@ La CLI de Antigravity se llama **`agy`**, no `antigravity`.
 | Variable | Default | Uso |
 |---|---|---|
 | `IA_BACKEND` | `api` | `api` \| `claude_cli` \| `antigravity_cli` |
-| `IA_CLI_BIN` | `claude` / `agy` | Ruta del binario. Si no está en el PATH se prueba `~/.local/bin/<nombre>` (útil bajo systemd `--user`) |
+| `IA_CLAUDE_BIN` | `claude` | Ejecutable de claude (p. ej. otra instalación/cuenta). Si no se define: PATH y luego `~/.local/bin/claude` (útil bajo systemd `--user`) |
+| `IA_AGY_BIN` | `agy` | Ejecutable de agy, mismo criterio |
+| `IA_CLI_BIN` | vacío | Ruta genérica; solo se usa si no hay `IA_CLAUDE_BIN`/`IA_AGY_BIN` del backend activo |
 | `IA_CLI_MODEL` | (default de la CLI) | Ej. `claude-sonnet-5-5` para claude; ver `agy models` |
 | `IA_CLI_TIMEOUT` | `300` | Segundos por llamada |
 | `IA_CLI_RETRIES` | `1` | Reintentos ante timeout/rate/error |

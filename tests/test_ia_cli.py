@@ -175,3 +175,21 @@ def test_resolver_bin_cae_a_local_bin(monkeypatch):
     monkeypatch.setattr(C.shutil, "which", lambda b: None)
     assert C._resolver_bin("agy").endswith("/.local/bin/agy")
     assert C._resolver_bin("/opt/x/claude") == "/opt/x/claude"
+
+
+def test_bin_prioridad_especifico_sobre_generico_sobre_default(monkeypatch):
+    monkeypatch.setattr(C.shutil, "which", lambda b: "/usr/bin/" + b)
+    c = _cfg("claude_cli")
+    c.ia.cli_bin = "/otro/generico"
+    c.ia.claude_bin = "/cuenta2/claude"
+    assert CliClient(c).bin == "/cuenta2/claude"
+    c.ia.claude_bin = ""
+    assert CliClient(c).bin == "/otro/generico"
+    c.ia.cli_bin = ""
+    assert CliClient(c).bin == "/usr/bin/claude"
+    a = _cfg("antigravity_cli")
+    a.ia.cli_bin = ""
+    a.ia.agy_bin = "/cuenta2/agy"
+    assert CliClient(a).bin == "/cuenta2/agy"
+    a.ia.agy_bin = ""
+    assert CliClient(a).bin == "/usr/bin/agy"

@@ -201,7 +201,9 @@ class CliClient(IAClient):
         self.timeout = cfg.ia.cli_timeout
         self.retries = cfg.ia.cli_retries
         self.model = cfg.ia.cli_model
-        self.bin = _resolver_bin(cfg.ia.cli_bin or _BIN_DEFAULT.get(self.flavor, ""))
+        propio = cfg.ia.claude_bin if self.flavor == "claude_cli" else cfg.ia.agy_bin
+        # prioridad: IA_CLAUDE_BIN / IA_AGY_BIN > IA_CLI_BIN > default (PATH, luego ~/.local/bin)
+        self.bin = _resolver_bin(propio or cfg.ia.cli_bin or _BIN_DEFAULT.get(self.flavor, ""))
         self.base_url = ""
 
     # -- construcción del comando ------------------------------------------------
