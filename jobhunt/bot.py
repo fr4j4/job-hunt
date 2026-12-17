@@ -1726,7 +1726,19 @@ def _web_enlace(cfg: Config, chat_id: int) -> None:
     from .web.app import url_base
     conn = database.connect(cfg)
     try:
+        # falla rápido: este comando corre en el hilo de polling; con el busy_timeout normal (60 s)
+        # un barrido/IA reteniendo el write lock dejaba al bot entero sin responder.
+        conn.execute("PRAGMA busy_timeout=4000")
         token = _wauth.crear_token_login(conn, cfg.web.token_minutes)
+    except sqlite3.OperationalError as exc:
+        if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+            raise
+        log.warning("/web: base ocupada (%s)", exc)
+        _tg_api(cfg, "sendMessage", {
+            "chat_id": chat_id,
+            "text": "⏳ La base está ocupada guardando resultados (hay un barrido en curso). "
+                    "Reintenta /web en unos segundos."})
+        return
     finally:
         conn.close()
     url = f"{url_base(cfg)}/login?t={token}"
