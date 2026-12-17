@@ -23,7 +23,7 @@ from .domain.techs import _extract_techs, _TECH_PATTERNS  # noqa: F401 (compat)
 from .domain.texto import _norm
 from .fetch.page import fetch_page, parse_jobposting, _extract_aira_spa  # noqa: F401 (compat)
 from .fetch.page import _jsonld_blocks, _jobposting  # noqa: F401 (compat)
-from .ia.client import CloudClient, LocalClient
+from .ia.client import CloudClient, LocalClient, nube_client  # noqa: F401 (CloudClient: compat)
 from .ia.coercion import _coerce_salario, _normalizar_extract_local  # noqa: F401 (compat)
 from .ia.prompts import (  # noqa: F401 (compat: los tests leen estos nombres en jobhunt.enrich)
     IA_SCHEMA,
@@ -133,7 +133,7 @@ def ia_extract_detail(cfg: Config, job: dict, profile_desc: str,
     """Igual que ia_extract pero retorna (parsed, err_kind) para el breaker B5:
     '' = ok · 'rate' = 429/5xx (cuenta para el breaker) · 'timeout' · 'other'.
     HTTP PURO — sin SQLite (P0-3). Nunca lanza."""
-    if not cfg.ia.enabled or not cfg.ia.api_key:
+    if not cfg.ia.listo:
         return None, "other"
     # §4.2/A8: línea individual de anomalía — SOLO si ESTA oferta es la anómala
     from . import stats as _st
@@ -160,7 +160,7 @@ def ia_extract_detail(cfg: Config, job: dict, profile_desc: str,
     messages = [{"role": "system",
                  "content": DETAIL_SYSTEM},
                 {"role": "user", "content": prompt}]
-    data, err = CloudClient(cfg, tag=f"IA {job.get('group_id', '?')}").chat_json(
+    data, err = nube_client(cfg, tag=f"IA {job.get('group_id', '?')}").chat_json(
         messages, extra={"format": "json"})
     if err:
         return None, err   # B5: timeout aislado NO alimenta el breaker
@@ -258,8 +258,8 @@ def ia_encaje(cfg: Config, job: dict, profile_desc: str) -> str:
         desc=(job.get("description") or "")[:1200])
     if cfg.ia.local_enabled:
         data, err = _llm_local(cfg, prompt)
-    elif cfg.ia.enabled and cfg.ia.api_key:
-        data, err = CloudClient(cfg, tag="IA encaje").chat_json(
+    elif cfg.ia.listo:
+        data, err = nube_client(cfg, tag="IA encaje").chat_json(
             [{"role": "user", "content": prompt}], extra={"format": "json"})
     else:
         return ""
@@ -301,9 +301,9 @@ def ia_extract_lote(cfg: Config, rows: list[dict], profile_desc: str,
     """Llamada IA por LOTE (spec-enrich-lotes §2). HTTP PURO — sin SQLite.
     Retorna (lista de dicts con idx, o None) + err_kind ('' | 'rate' | 'timeout' | 'other').
     El schema estricto garantiza estructura; el mapeo idx→fila lo hace el llamador."""
-    if not cfg.ia.enabled or not cfg.ia.api_key or not rows:
+    if not cfg.ia.listo or not rows:
         return None, "other"
-    data, err = CloudClient(cfg, tag=f"IA lote ({len(rows)} ofertas)").chat_json(
+    data, err = nube_client(cfg, tag=f"IA lote ({len(rows)} ofertas)").chat_json(
         [{"role": "system", "content": LOTE_SYSTEM},
          {"role": "user", "content": _lote_prompt(rows, profile_desc, mercado)}],
         response_format={"type": "json_schema",

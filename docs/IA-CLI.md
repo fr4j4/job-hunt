@@ -1,0 +1,46 @@
+# Backend de IA alterno: CLI instalada (`claude` / `agy`)
+
+Por defecto Jobhunt llama a una API HTTP OpenAI-compatible (`IA_BASE_URL`, `IA_API_KEY`).
+Con `IA_BACKEND` puedes usar en su lugar una CLI ya instalada y autenticada, sin API key:
+
+| `IA_BACKEND`      | Comando (no interactivo)                                                        |
+|-------------------|---------------------------------------------------------------------------------|
+| `api` (default)   | API HTTP, como siempre                                                          |
+| `claude_cli`      | `claude -p --output-format json --tools "" --no-session-persistence [--model] [--system-prompt] [--json-schema]` (prompt por stdin) |
+| `antigravity_cli` | `agy --output-format json [--model] [--json-schema] -p=<prompt>` (el system se antepone al prompt) |
+
+Se verificó contra `claude 2.1.348` y `agy 1.5.29`. Ojo: en agy el valor de `-p` va pegado con `=`
+y no lee stdin, por eso un prompt > ~120 KB falla con error `other` (y cae al fallback si existe).
+La CLI de Antigravity se llama **`agy`**, no `antigravity`.
+
+## Variables (`.env`)
+
+| Variable | Default | Uso |
+|---|---|---|
+| `IA_BACKEND` | `api` | `api` \| `claude_cli` \| `antigravity_cli` |
+| `IA_CLI_BIN` | `claude` / `agy` | Ruta del binario. Si no está en el PATH se prueba `~/.local/bin/<nombre>` (útil bajo systemd `--user`) |
+| `IA_CLI_MODEL` | (default de la CLI) | Ej. `claude-sonnet-5-5` para claude; ver `agy models` |
+| `IA_CLI_TIMEOUT` | `300` | Segundos por llamada |
+| `IA_CLI_RETRIES` | `1` | Reintentos ante timeout/rate/error |
+| `IA_CLI_EXTRA_ARGS` | vacío | Args extra (shlex) añadidos al comando |
+| `IA_CLI_FALLBACK_API` | `true` | Si la CLI falla y hay `IA_API_KEY`, repite la llamada por la API HTTP |
+
+Con backend CLI no hace falta `IA_API_KEY` (`cfg.ia.listo` pasa a ser verdadero).
+
+## Contrato y errores
+
+`CliClient.chat_json` tiene la misma firma que los clientes HTTP: devuelve `(JSON|None, err_kind)`
+y nunca lanza. `err_kind`: `''` ok · `rate` (límite/cuota) · `timeout` · `other`
+(binario ausente, rc≠0, salida no-JSON). La salida pasa por `parse_json_content` y luego por la
+misma validación (`ia/validar.py`) que la API; si hay `response_format` tipo `json_schema` se pasa
+`--json-schema` a la CLI. Los datos que la IA no pueda sustentar siguen sin inventarse: un fallo
+devuelve `None`, nunca un resultado fabricado.
+
+## Costos y cuidado
+
+- `claude -p` carga por defecto skills/MCP/CLAUDE.md de la cuenta: una llamada trivial midió ~385k
+  tokens de cache. Se ejecuta desde un directorio temporal para no cargar el repo; para recortar más
+  puedes probar `IA_CLI_EXTRA_ARGS` con flags de `claude --help` (`--bare` exige `ANTHROPIC_API_KEY`).
+- Las CLIs son más lentas (3-5 s mínimo por llamada) y no son ideales con `IA_CONCURRENCY` alto.
+- `backfill_idiomas` aún usa la API HTTP directamente.
+- Bajo systemd, la CLI debe estar autenticada para el mismo usuario que corre `jobhunt.service`.

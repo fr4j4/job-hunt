@@ -143,6 +143,23 @@ class IaConfig:
     local_retries: int = 1
     local_fallback_cloud: bool = True  # si local falla → cloud (nunca se pierde oferta)
     local_concurrency: int = 2       # threads IA locales (patrón worker_ia/consume_lote)
+    # --- Backend alterno: CLI instalada en vez de la API HTTP (spec: docs/IA-CLI.md) ---
+    backend: str = "api"             # api | claude_cli | antigravity_cli
+    cli_bin: str = ""                # ruta/nombre del binario ("" = claude / antigravity del PATH)
+    cli_model: str = ""              # modelo para la CLI ("" = el default de la CLI)
+    cli_timeout: int = 300           # segundos por llamada a la CLI
+    cli_retries: int = 1
+    cli_extra_args: str = ""         # args extra (shlex) añadidos al comando
+    cli_fallback_api: bool = True    # si la CLI falla y hay api_key → usa la API HTTP
+
+    @property
+    def usa_cli(self) -> bool:
+        return self.backend in ("claude_cli", "antigravity_cli")
+
+    @property
+    def listo(self) -> bool:
+        """IA nube disponible: habilitada y con api_key, o con backend CLI (sin key)."""
+        return bool(self.enabled and (self.api_key or self.usa_cli))
 
 
 @dataclass
@@ -389,6 +406,13 @@ def load_config(env_file: Path | None = None) -> Config:
         local_retries=_env_int("IA_LOCAL_RETRIES", 1),
         local_fallback_cloud=_env_bool("IA_LOCAL_FALLBACK_CLOUD", True),
         local_concurrency=max(1, min(6, _env_int("IA_LOCAL_CONCURRENCY", 2))),
+        backend=_env("IA_BACKEND", "api").strip().lower() or "api",
+        cli_bin=_env("IA_CLI_BIN", "").strip(),
+        cli_model=_env("IA_CLI_MODEL", "").strip(),
+        cli_timeout=_env_int("IA_CLI_TIMEOUT", 300),
+        cli_retries=_env_int("IA_CLI_RETRIES", 1),
+        cli_extra_args=_env("IA_CLI_EXTRA_ARGS", "").strip(),
+        cli_fallback_api=_env_bool("IA_CLI_FALLBACK_API", True),
     )
     tg = Telegram(
         enabled=_env_bool("TELEGRAM_ENABLED", True),

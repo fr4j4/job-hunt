@@ -315,7 +315,7 @@ def cmd_run(cfg, notify: bool = True, on_phase=None, stop_event: threading.Event
         api = _tg_api_for_channel(cfg)
         hechas_acum = 0
 
-        if new_sorted and cfg.ia.enabled and cfg.ia.api_key:
+        if new_sorted and cfg.ia.listo:
             # worker_ia/consume_lote se resuelven en el namespace de este módulo
             # (monkeypatch cli.worker_ia sigue funcionando)
             runner = BatchRunner(cfg, version_id, phase=phase, worker_fn=worker_ia,

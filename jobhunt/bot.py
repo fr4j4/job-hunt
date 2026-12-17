@@ -1874,7 +1874,7 @@ def _ia_hours_due(cfg: Config, last_ia: dict) -> bool:
 def _ia_sweep_maybe(cfg: Config, state: dict) -> None:
     """Dispara el batch IA si toca la hora agendada (3:00 UTC por defecto).
     Los runs agendados NO ejecutan ni consumen su marcador si hay enrich/search en curso."""
-    if not cfg.ia.enabled or not cfg.ia.api_key:
+    if not cfg.ia.listo:
         return
     if _SEARCH_STATE["running"]:   # C1: no competir con la IA paralela del scan
         log.info("batch IA nocturno pospuesto: hay un barrido en curso")

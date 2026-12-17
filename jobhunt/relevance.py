@@ -134,7 +134,7 @@ def filter_offers(offers: list[dict], cfg: Config, on_progress=None) -> tuple[li
         ambiguas.append((i, o))
 
     # capa 3: IA en lote
-    if mode in ("ia", "hybrid") and ambiguas and cfg.ia.enabled and cfg.ia.api_key:
+    if mode in ("ia", "hybrid") and ambiguas and cfg.ia.listo:
         for start in range(0, len(ambiguas), cfg.relevance.ia_batch):
             batch = ambiguas[start:start + cfg.relevance.ia_batch]
             res = batch_relevance([{"idx": k, "title": o.get("title", "")} for k, (i, o) in enumerate(batch)], cfg)
