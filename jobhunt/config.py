@@ -153,6 +153,9 @@ class IaConfig:
     cli_retries: int = 1
     cli_extra_args: str = ""         # args extra (shlex) añadidos al comando
     cli_fallback_api: bool = True    # si la CLI falla y hay api_key → usa la API HTTP
+    modelos_extra: tuple = ()        # IA_CLI_MODELS / IA_MODELS: opciones del selector /modelo
+    base_model: str = ""             # valores del .env (sin la elección guardada por /modelo)
+    base_cli_model: str = ""
 
     @property
     def usa_cli(self) -> bool:
@@ -426,6 +429,8 @@ def load_config(env_file: Path | None = None) -> Config:
         cli_retries=_env_int("IA_CLI_RETRIES", 1),
         cli_extra_args=_env("IA_CLI_EXTRA_ARGS", "").strip(),
         cli_fallback_api=_env_bool("IA_CLI_FALLBACK_API", True),
+        modelos_extra=tuple(_env_list("IA_CLI_MODELS" if _env("IA_BACKEND", "api").strip().lower() != "api"
+                                      else "IA_MODELS", "")),
     )
     tg = Telegram(
         enabled=_env_bool("TELEGRAM_ENABLED", True),
@@ -528,4 +533,6 @@ def load_config(env_file: Path | None = None) -> Config:
         aira_feeds=_env_list("AIRA_FEEDS", "walmart,cencosud_scotiabank,tottus,entel,ripley,itau,bancoestado,wom,codelco,copec,cencosud"),
     )
     cfg.data_dir.mkdir(exist_ok=True)
+    from .ia.modelo import aplicar_override   # elección de /modelo (data/ia_modelo.json)
+    aplicar_override(cfg)
     return cfg
