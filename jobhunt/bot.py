@@ -754,6 +754,7 @@ def _help_admin_text() -> str:
         "/tabla [N] — últimas ofertas en tabla nativa de Telegram (experimental; si falla, muestra tarjetas + el error)",
         "/fuentes — salud del scraping: ofertas por fuente en los últimos barridos",
         "/config — configuración actual (tokens enmascarados)",
+        "/modelo — ver y cambiar el modelo de IA con botones",
         "/preview — oferta aleatoria como se vería en el canal (sin marcar publicada)",
         "/preview 80 — aleatoria con market_score >= 80 · /preview java — filtra por texto",
         "/preview ... s — SOLO ofertas con sueldo declarado (ej: /preview 80 s)",
@@ -844,6 +845,68 @@ def handle_go(cfg: Config, query: dict, state: dict) -> None:
         _handle_command(cfg, {"chat": {"id": chat_id}, "text": f"/{cmd}"}, state)
 
 
+def _modelo_view(cfg: Config) -> tuple[str, list[list[dict]]]:
+    """Texto + teclado inline del selector /modelo (solo modelos reales del backend activo)."""
+    from .ia import modelo as _mod
+    from .notify import esc
+    b = cfg.ia.backend
+    lista, fuente = _mod.modelos_disponibles(cfg)
+    act = _mod.actual(cfg)
+    base = _mod.valor_por_defecto(cfg)
+    lines = ["🤖 <b>Modelo de IA</b>",
+             f"Backend: <code>{esc(b)}</code>",
+             f"Actual: <code>{esc(act or 'default de la CLI')}</code>"
+             + ("" if act == base else f" (en .env: <code>{esc(base or 'default')}</code>)"),
+             f"Opciones: {len(lista)} · fuente: {esc(fuente)}"]
+    if not lista:
+        lines.append("⚠️ No pude obtener la lista de modelos; define IA_CLI_MODELS en el .env.")
+    lines.append("Se aplica a las siguientes llamadas y se conserva al reiniciar.")
+    kb: list[list[dict]] = []
+    for m in lista:
+        if len(("mdl:s:" + m).encode()) > 64:      # límite de callback_data
+            continue
+        kb.append([{"text": ("✅ " if m == act else "") + m, "callback_data": f"mdl:s:{m}"}])
+    kb.append([{"text": "↩️ Restablecer (valor del .env)", "callback_data": "mdl:r"}])
+    return "\n".join(lines), kb
+
+
+def handle_modelo_callback(cfg: Config, query: dict) -> None:
+    """mdl:s:<modelo> (elegir) · mdl:r (restablecer). Solo chats del allowlist."""
+    from .ia import modelo as _mod
+    qid = query.get("id")
+    data = query.get("data") or ""
+    msg = query.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    aviso = ""
+    if not _chat_allowed(cfg, chat_id):
+        log.warning("callback /modelo ignorado: chat %s fuera del allowlist", chat_id)
+    else:
+        try:
+            if data == "mdl:r":
+                _mod.guardar(cfg, None)
+                aviso = "Modelo restablecido"
+            elif data.startswith("mdl:s:"):
+                elegido = data[6:]
+                lista, _ = _mod.modelos_disponibles(cfg)
+                if elegido not in lista:
+                    aviso = "Ese modelo ya no está en la lista"
+                else:
+                    _mod.guardar(cfg, elegido)
+                    aviso = f"Modelo: {elegido}"
+            if aviso:
+                texto, kb = _modelo_view(cfg)
+                _tg_api(cfg, "editMessageText", {
+                    "chat_id": chat_id, "message_id": msg.get("message_id"), "text": texto,
+                    "parse_mode": "HTML", "reply_markup": _kb_json(kb)})
+        except Exception as exc:
+            log.error("callback /modelo falló (%s): %s", data, exc)
+            aviso = "⚠️ No se pudo cambiar el modelo"
+    try:
+        _tg_api(cfg, "answerCallbackQuery", {"callback_query_id": qid, **({"text": aviso} if aviso else {})})
+    except Exception:
+        pass
+
+
 def _sugerir_comando(cmd: str) -> str:
     """'/lastest' → '/latest' (difflib sobre el menú registrado)."""
     import difflib
@@ -867,7 +930,8 @@ def _config_text(cfg: Config) -> str:
     lines = [
         "⚙️ <b>Configuración</b>",
         f"🤖 <b>IA</b>",
-        f"  enabled: {ia.enabled} · modelo: <code>{esc(ia.model)}</code>",
+        f"  enabled: {ia.enabled} · backend: <code>{esc(ia.backend)}</code> · "
+        f"modelo: <code>{esc(ia.model if not ia.usa_cli else (ia.cli_model or 'default de la CLI'))}</code>",
         f"  base_url: <code>{esc(ia.base_url)}</code> · api_key: <code>{mask(ia.api_key)}</code>",
         f"  timeout: {ia.timeout}s · retries: {ia.retries} · concurrency: {ia.concurrency}",
         f"  batch_prompt: {ia.batch_prompt} · batch_size: {ia.batch_size}",
@@ -1061,6 +1125,10 @@ def _handle_command(cfg: Config, message: dict, state: dict) -> None:
         elif cmd == "/config":
             _tg_api(cfg, "sendMessage", {"chat_id": chat_id, "parse_mode": "HTML",
                                          "text": _config_text(cfg)})
+        elif cmd == "/modelo":
+            texto, kb = _modelo_view(cfg)
+            _tg_api(cfg, "sendMessage", {"chat_id": chat_id, "parse_mode": "HTML",
+                                         "text": texto, "reply_markup": _kb_json(kb)})
         elif cmd == "/preview":
             _preview_offer(cfg, chat_id, arg)
         elif cmd == "/encaje":
@@ -1874,7 +1942,7 @@ def _ia_hours_due(cfg: Config, last_ia: dict) -> bool:
 def _ia_sweep_maybe(cfg: Config, state: dict) -> None:
     """Dispara el batch IA si toca la hora agendada (3:00 UTC por defecto).
     Los runs agendados NO ejecutan ni consumen su marcador si hay enrich/search en curso."""
-    if not cfg.ia.enabled or not cfg.ia.api_key:
+    if not cfg.ia.listo:
         return
     if _SEARCH_STATE["running"]:   # C1: no competir con la IA paralela del scan
         log.info("batch IA nocturno pospuesto: hay un barrido en curso")
@@ -2009,6 +2077,7 @@ _MENU_COMANDOS = [
     {"command": "enrich", "description": "Corre el batch IA ahora (rellena datos faltantes)"},
     {"command": "enrich_all", "description": "TODAS las activas sin IA con descripción"},
     {"command": "config", "description": "Configuración actual (tokens enmascarados)"},
+    {"command": "modelo", "description": "Ver y cambiar el modelo de IA (botones)"},
     {"command": "preview", "description": "Oferta aleatoria como se vería en el canal"},
     {"command": "channel", "description": "Estado del canal"},
     {"command": "channel_publish", "description": "Publicar candidatas al canal ahora"},
@@ -2241,6 +2310,9 @@ def run_daemon(cfg: Config) -> None:
                 cq = upd.get("callback_query")
                 if cq and (cq.get("data") or "").startswith("go:"):
                     handle_go(cfg, cq, state)
+                    continue
+                if cq and (cq.get("data") or "").startswith("mdl:"):
+                    handle_modelo_callback(cfg, cq)
                     continue
                 if cq and (cq.get("data") or "").startswith(("jobs:", "sc", "latest", "f", "noop")):
                     handle_callback(cfg, cq, state)

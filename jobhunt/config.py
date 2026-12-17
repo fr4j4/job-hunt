@@ -15,6 +15,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT := PROJECT_ROOT)
 
 
+# Modelo por defecto de cada backend CLI (esfuerzo medio); IA_CLI_MODEL o /modelo lo cambian.
+CLI_MODELO_DEFAULT = {"claude_cli": "claude-haiku-5-5", "antigravity_cli": "gemini-4-neon-medium"}
+
+
 def _env(key: str, default: str = "") -> str:
     val = os.environ.get(key, "")
     return val.strip() if val.strip() else default
@@ -143,6 +147,39 @@ class IaConfig:
     local_retries: int = 1
     local_fallback_cloud: bool = True  # si local falla → cloud (nunca se pierde oferta)
     local_concurrency: int = 2       # threads IA locales (patrón worker_ia/consume_lote)
+    # --- Backend alterno: CLI instalada en vez de la API HTTP (spec: docs/IA-CLI.md) ---
+    backend: str = "api"             # api | claude_cli | antigravity_cli
+    cli_bin: str = ""                # ruta genérica del binario (fallback de las dos siguientes)
+    claude_bin: str = ""             # IA_CLAUDE_BIN: ejecutable de claude ("" = PATH o ~/.local/bin)
+    agy_bin: str = ""                # IA_AGY_BIN: ejecutable de agy ("" = PATH o ~/.local/bin)
+    cli_model: str = ""              # modelo para la CLI (vacío en .env → default por backend, ver abajo)
+    cli_effort: str = "medium"       # IA_CLI_EFFORT: --effort de claude (en agy va en el ID del modelo)
+    cli_lean: bool = True            # IA_CLI_LEAN: claude sin skills/MCP/CLAUDE.md de la cuenta (≈600× más barato)
+    cli_timeout: int = 300           # segundos por llamada a la CLI
+    cli_retries: int = 1
+    cli_extra_args: str = ""         # args extra (shlex) añadidos al comando
+    cli_fallback_api: bool = True    # si la CLI falla y hay api_key → usa la API HTTP
+    modelos_extra: tuple = ()        # IA_CLI_MODELS / IA_MODELS: opciones del selector /modelo
+    base_model: str = ""             # valores del .env (sin la elección guardada por /modelo)
+    base_cli_model: str = ""
+
+    @property
+    def usa_cli(self) -> bool:
+        return self.backend in ("claude_cli", "antigravity_cli")
+
+    @property
+    def etiqueta_modelo(self) -> str:
+        """Valor por defecto de ofertas.ia_model: el modelo que de verdad se configuró.
+        Con backend CLI es `<backend>:<IA_CLI_MODEL>` (o `<backend>:default` si se usa el
+        modelo por defecto de la CLI); sin CLI, IA_MODEL como siempre."""
+        if self.usa_cli:
+            return f"{self.backend}:{self.cli_model or 'default'}"
+        return self.model
+
+    @property
+    def listo(self) -> bool:
+        """IA nube disponible: habilitada y con api_key, o con backend CLI (sin key)."""
+        return bool(self.enabled and (self.api_key or self.usa_cli))
 
 
 @dataclass
@@ -389,6 +426,20 @@ def load_config(env_file: Path | None = None) -> Config:
         local_retries=_env_int("IA_LOCAL_RETRIES", 1),
         local_fallback_cloud=_env_bool("IA_LOCAL_FALLBACK_CLOUD", True),
         local_concurrency=max(1, min(6, _env_int("IA_LOCAL_CONCURRENCY", 2))),
+        backend=_env("IA_BACKEND", "api").strip().lower() or "api",
+        cli_bin=_env("IA_CLI_BIN", "").strip(),
+        claude_bin=_env("IA_CLAUDE_BIN", "").strip(),
+        agy_bin=_env("IA_AGY_BIN", "").strip(),
+        cli_model=_env("IA_CLI_MODEL", "").strip() or CLI_MODELO_DEFAULT.get(
+            _env("IA_BACKEND", "api").strip().lower(), ""),
+        cli_effort=_env("IA_CLI_EFFORT", "medium").strip().lower(),
+        cli_lean=_env_bool("IA_CLI_LEAN", True),
+        cli_timeout=_env_int("IA_CLI_TIMEOUT", 300),
+        cli_retries=_env_int("IA_CLI_RETRIES", 1),
+        cli_extra_args=_env("IA_CLI_EXTRA_ARGS", "").strip(),
+        cli_fallback_api=_env_bool("IA_CLI_FALLBACK_API", True),
+        modelos_extra=tuple(_env_list("IA_CLI_MODELS" if _env("IA_BACKEND", "api").strip().lower() != "api"
+                                      else "IA_MODELS", "")),
     )
     tg = Telegram(
         enabled=_env_bool("TELEGRAM_ENABLED", True),
@@ -491,4 +542,6 @@ def load_config(env_file: Path | None = None) -> Config:
         aira_feeds=_env_list("AIRA_FEEDS", "walmart,cencosud_scotiabank,tottus,entel,ripley,itau,bancoestado,wom,codelco,copec,cencosud"),
     )
     cfg.data_dir.mkdir(exist_ok=True)
+    from .ia.modelo import aplicar_override   # elección de /modelo (data/ia_modelo.json)
+    aplicar_override(cfg)
     return cfg

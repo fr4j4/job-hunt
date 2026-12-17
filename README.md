@@ -49,6 +49,7 @@ Arranque manual (sin systemd):
 
     xvfb-run -a .venv/bin/python -m jobhunt watch   # xvfb es para Jooble
 
+IA por CLI (claude/agy) en vez de API: ver `docs/IA-CLI.md` (`IA_BACKEND`).
 IA local hermana: `jobhunt-llama.service` (llama-server en 127.0.0.1:8081).
 
 ## Backup de la DB

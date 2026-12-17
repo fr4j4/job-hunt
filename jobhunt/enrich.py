@@ -23,7 +23,7 @@ from .domain.techs import _extract_techs, _TECH_PATTERNS  # noqa: F401 (compat)
 from .domain.texto import _norm
 from .fetch.page import fetch_page, parse_jobposting, _extract_aira_spa  # noqa: F401 (compat)
 from .fetch.page import _jsonld_blocks, _jobposting  # noqa: F401 (compat)
-from .ia.client import CloudClient, LocalClient
+from .ia.client import CloudClient, LocalClient, nube_client  # noqa: F401 (CloudClient: compat)
 from .ia.coercion import _coerce_salario, _normalizar_extract_local  # noqa: F401 (compat)
 from .ia.prompts import (  # noqa: F401 (compat: los tests leen estos nombres en jobhunt.enrich)
     IA_SCHEMA,
@@ -133,7 +133,7 @@ def ia_extract_detail(cfg: Config, job: dict, profile_desc: str,
     """Igual que ia_extract pero retorna (parsed, err_kind) para el breaker B5:
     '' = ok · 'rate' = 429/5xx (cuenta para el breaker) · 'timeout' · 'other'.
     HTTP PURO — sin SQLite (P0-3). Nunca lanza."""
-    if not cfg.ia.enabled or not cfg.ia.api_key:
+    if not cfg.ia.listo:
         return None, "other"
     # §4.2/A8: línea individual de anomalía — SOLO si ESTA oferta es la anómala
     from . import stats as _st
@@ -160,12 +160,16 @@ def ia_extract_detail(cfg: Config, job: dict, profile_desc: str,
     messages = [{"role": "system",
                  "content": DETAIL_SYSTEM},
                 {"role": "user", "content": prompt}]
-    data, err = CloudClient(cfg, tag=f"IA {job.get('group_id', '?')}").chat_json(
-        messages, extra={"format": "json"})
+    cli = nube_client(cfg, tag=f"IA {job.get('group_id', '?')}")
+    data, err = cli.chat_json(messages, extra={"format": "json"})
     if err:
         return None, err   # B5: timeout aislado NO alimenta el breaker
     # DEV-3b: garantiza dict (json.loads acepta list/str)
-    return (data, "") if isinstance(data, dict) else (None, "other")
+    if not isinstance(data, dict):
+        return None, "other"
+    if cfg.ia.usa_cli:
+        data["_ia_model"] = cli.modelo_real   # trazabilidad: ia_model dice el modelo real
+    return data, ""
 
 
 def ia_extract(cfg: Config, job: dict, profile_desc: str, mercado: str = "") -> dict | None:
@@ -199,7 +203,7 @@ def ia_extract_local_con_fallback(cfg: Config, job: dict, profile_desc: str,
         return parsed, err, cfg.ia.local_model
     if cfg.ia.local_fallback_cloud:
         parsed, err = ia_extract_detail(cfg, job, profile_desc, mercado)
-    return parsed, err, cfg.ia.model
+    return parsed, err, ((parsed or {}).get("_ia_model") or cfg.ia.etiqueta_modelo)
 
 
 def ia_extract_local(cfg: Config, job: dict, profile_desc: str,
@@ -258,8 +262,8 @@ def ia_encaje(cfg: Config, job: dict, profile_desc: str) -> str:
         desc=(job.get("description") or "")[:1200])
     if cfg.ia.local_enabled:
         data, err = _llm_local(cfg, prompt)
-    elif cfg.ia.enabled and cfg.ia.api_key:
-        data, err = CloudClient(cfg, tag="IA encaje").chat_json(
+    elif cfg.ia.listo:
+        data, err = nube_client(cfg, tag="IA encaje").chat_json(
             [{"role": "user", "content": prompt}], extra={"format": "json"})
     else:
         return ""
@@ -301,9 +305,10 @@ def ia_extract_lote(cfg: Config, rows: list[dict], profile_desc: str,
     """Llamada IA por LOTE (spec-enrich-lotes §2). HTTP PURO — sin SQLite.
     Retorna (lista de dicts con idx, o None) + err_kind ('' | 'rate' | 'timeout' | 'other').
     El schema estricto garantiza estructura; el mapeo idx→fila lo hace el llamador."""
-    if not cfg.ia.enabled or not cfg.ia.api_key or not rows:
+    if not cfg.ia.listo or not rows:
         return None, "other"
-    data, err = CloudClient(cfg, tag=f"IA lote ({len(rows)} ofertas)").chat_json(
+    cli = nube_client(cfg, tag=f"IA lote ({len(rows)} ofertas)")
+    data, err = cli.chat_json(
         [{"role": "system", "content": LOTE_SYSTEM},
          {"role": "user", "content": _lote_prompt(rows, profile_desc, mercado)}],
         response_format={"type": "json_schema",
@@ -322,6 +327,9 @@ def ia_extract_lote(cfg: Config, rows: list[dict], profile_desc: str,
                 {"idioma": str(i).lower()[:20], "nivel": "", "excluyente": False}
                 if isinstance(i, str) else i
                 for i in item["idiomas"] if i]
+    if cfg.ia.usa_cli:
+        for item in arr:
+            item["_ia_model"] = cli.modelo_real
     return arr, ""
 
 
@@ -1017,7 +1025,7 @@ def apply_ia_result(conn, cfg: Config, r: dict, parsed: dict | None,
                 ia_fields.append(field)
     if not sets:
         return False
-    sets.append("ia_model=?"); params.append(model or cfg.ia.model)
+    sets.append("ia_model=?"); params.append(model or cfg.ia.etiqueta_modelo)
     sets.append("ia_fields=?"); params.append(",".join(ia_fields))
     if ctx_version:
         sets.append("ctx_version=?"); params.append(ctx_version)

@@ -367,7 +367,13 @@ def _ia_call(cfg: Config, prompt: str, temperature: float = 0.3) -> dict | None:
               "personas que buscan empleo: tono directo, segunda persona, sin jerga "
               "estadística, números incrustados en el texto. Respondes SOLO JSON válido.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    if cfg.ia.api_key:
+    if cfg.ia.usa_cli:
+        from .ia.client import nube_client
+        data, err = nube_client(cfg, tag="IA narrativa").chat_json(messages)
+        if isinstance(data, dict):
+            return data
+        log.warning("IA narrativa (CLI) falló: %s", err)
+    elif cfg.ia.api_key:
         try:
             req = requests.post(
                 f"{cfg.ia.base_url}/chat/completions",
@@ -449,7 +455,7 @@ def _fallback_narrativa(agg: dict) -> dict:
 
 def fase_narrativa(cfg: Config, agg: dict) -> tuple[dict, bool]:
     """Relato + consejos + tldr. Retorna (texto, ia_ok)."""
-    if not cfg.report.ia_narrative or not cfg.ia.enabled or not cfg.ia.api_key:
+    if not cfg.report.ia_narrative or not cfg.ia.listo:
         return _fallback_narrativa(agg), False
     resumen = _resumen_para_ia(agg)
     prompt = (f"Datos del pool de ofertas (JSON):\n{resumen}\n\n"
