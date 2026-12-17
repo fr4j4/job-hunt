@@ -159,6 +159,15 @@ class IaConfig:
         return self.backend in ("claude_cli", "antigravity_cli")
 
     @property
+    def etiqueta_modelo(self) -> str:
+        """Valor por defecto de ofertas.ia_model: el modelo que de verdad se configuró.
+        Con backend CLI es `<backend>:<IA_CLI_MODEL>` (o `<backend>:default` si se usa el
+        modelo por defecto de la CLI); sin CLI, IA_MODEL como siempre."""
+        if self.usa_cli:
+            return f"{self.backend}:{self.cli_model or 'default'}"
+        return self.model
+
+    @property
     def listo(self) -> bool:
         """IA nube disponible: habilitada y con api_key, o con backend CLI (sin key)."""
         return bool(self.enabled and (self.api_key or self.usa_cli))

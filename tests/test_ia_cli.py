@@ -193,3 +193,59 @@ def test_bin_prioridad_especifico_sobre_generico_sobre_default(monkeypatch):
     assert CliClient(a).bin == "/cuenta2/agy"
     a.ia.agy_bin = ""
     assert CliClient(a).bin == "/usr/bin/agy"
+
+
+# ---- modelo ----
+def test_model_se_pasa_a_ambas_clis(monkeypatch):
+    visto = []
+
+    def run(cmd, **kw):
+        visto.append(cmd)
+        if "--output-format" in cmd and cmd[0].endswith("fakeagy"):
+            return _P(0, json.dumps({"status": "SUCCESS", "response": "{}"}))
+        return _P(0, _env(result="{}"))
+
+    _patch(monkeypatch, run)
+    c = _cfg("claude_cli"); c.ia.cli_model = "claude-sonnet-5-5"
+    CliClient(c).chat_json([{"role": "user", "content": "x"}])
+    assert visto[-1][visto[-1].index("--model") + 1] == "claude-sonnet-5-5"
+    a = _agy(); a.ia.cli_model = "gemini-4-neon-high"
+    CliClient(a).chat_json([{"role": "user", "content": "x"}])
+    assert visto[-1][visto[-1].index("--model") + 1] == "gemini-4-neon-high"
+    c2 = _cfg("claude_cli")      # sin modelo → no manda --model (default de la CLI)
+    CliClient(c2).chat_json([{"role": "user", "content": "x"}])
+    assert "--model" not in visto[-1]
+
+
+def test_etiqueta_modelo_dice_la_verdad(monkeypatch):
+    assert _cfg("api").ia.etiqueta_modelo == _cfg("api").ia.model
+    c = _cfg("claude_cli")
+    assert c.ia.etiqueta_modelo == "claude_cli:default"
+    c.ia.cli_model = "x"
+    assert c.ia.etiqueta_modelo == "claude_cli:x"
+    # sin IA_CLI_MODEL, claude informa el modelo real en modelUsage
+    _patch(monkeypatch, lambda *a, **k: _P(0, _env(result="{}", modelUsage={"claude-haiku-5-5": {}})))
+    cli = CliClient(_cfg("claude_cli"))
+    cli.chat_json([{"role": "user", "content": "x"}])
+    assert cli.modelo_real == "claude_cli:claude-haiku-5-5"
+    # fallback a la API → la etiqueta es la del modelo API
+    _patch(monkeypatch, lambda *a, **k: _P(1, "", "fallo"))
+    payload = {"choices": [{"message": {"content": "{}"}}]}
+
+    class R:
+        status_code = 200; text = ""
+        def json(self): return payload
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: R())
+    c3 = _cfg("claude_cli", key="k")
+    cli = CliClient(c3)
+    cli.chat_json([{"role": "user", "content": "x"}])
+    assert cli.modelo_real == c3.ia.model
+
+
+def test_lote_etiqueta_ia_model(monkeypatch):
+    from jobhunt import enrich
+    _patch(monkeypatch, lambda *a, **k: _P(0, _env(
+        result=json.dumps({"ofertas": [{"idx": 0}]}), modelUsage={"claude-haiku-5-5": {}})))
+    arr, err = enrich.ia_extract_lote(_cfg("claude_cli"), [{"title": "t", "description": "d"}], "perfil")
+    assert err == "" and arr[0]["_ia_model"] == "claude_cli:claude-haiku-5-5"

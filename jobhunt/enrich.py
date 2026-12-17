@@ -160,12 +160,16 @@ def ia_extract_detail(cfg: Config, job: dict, profile_desc: str,
     messages = [{"role": "system",
                  "content": DETAIL_SYSTEM},
                 {"role": "user", "content": prompt}]
-    data, err = nube_client(cfg, tag=f"IA {job.get('group_id', '?')}").chat_json(
-        messages, extra={"format": "json"})
+    cli = nube_client(cfg, tag=f"IA {job.get('group_id', '?')}")
+    data, err = cli.chat_json(messages, extra={"format": "json"})
     if err:
         return None, err   # B5: timeout aislado NO alimenta el breaker
     # DEV-3b: garantiza dict (json.loads acepta list/str)
-    return (data, "") if isinstance(data, dict) else (None, "other")
+    if not isinstance(data, dict):
+        return None, "other"
+    if cfg.ia.usa_cli:
+        data["_ia_model"] = cli.modelo_real   # trazabilidad: ia_model dice el modelo real
+    return data, ""
 
 
 def ia_extract(cfg: Config, job: dict, profile_desc: str, mercado: str = "") -> dict | None:
@@ -199,7 +203,7 @@ def ia_extract_local_con_fallback(cfg: Config, job: dict, profile_desc: str,
         return parsed, err, cfg.ia.local_model
     if cfg.ia.local_fallback_cloud:
         parsed, err = ia_extract_detail(cfg, job, profile_desc, mercado)
-    return parsed, err, cfg.ia.model
+    return parsed, err, ((parsed or {}).get("_ia_model") or cfg.ia.etiqueta_modelo)
 
 
 def ia_extract_local(cfg: Config, job: dict, profile_desc: str,
@@ -303,7 +307,8 @@ def ia_extract_lote(cfg: Config, rows: list[dict], profile_desc: str,
     El schema estricto garantiza estructura; el mapeo idx→fila lo hace el llamador."""
     if not cfg.ia.listo or not rows:
         return None, "other"
-    data, err = nube_client(cfg, tag=f"IA lote ({len(rows)} ofertas)").chat_json(
+    cli = nube_client(cfg, tag=f"IA lote ({len(rows)} ofertas)")
+    data, err = cli.chat_json(
         [{"role": "system", "content": LOTE_SYSTEM},
          {"role": "user", "content": _lote_prompt(rows, profile_desc, mercado)}],
         response_format={"type": "json_schema",
@@ -322,6 +327,9 @@ def ia_extract_lote(cfg: Config, rows: list[dict], profile_desc: str,
                 {"idioma": str(i).lower()[:20], "nivel": "", "excluyente": False}
                 if isinstance(i, str) else i
                 for i in item["idiomas"] if i]
+    if cfg.ia.usa_cli:
+        for item in arr:
+            item["_ia_model"] = cli.modelo_real
     return arr, ""
 
 
@@ -1017,7 +1025,7 @@ def apply_ia_result(conn, cfg: Config, r: dict, parsed: dict | None,
                 ia_fields.append(field)
     if not sets:
         return False
-    sets.append("ia_model=?"); params.append(model or cfg.ia.model)
+    sets.append("ia_model=?"); params.append(model or cfg.ia.etiqueta_modelo)
     sets.append("ia_fields=?"); params.append(",".join(ia_fields))
     if ctx_version:
         sets.append("ctx_version=?"); params.append(ctx_version)

@@ -205,6 +205,7 @@ class CliClient(IAClient):
         # prioridad: IA_CLAUDE_BIN / IA_AGY_BIN > IA_CLI_BIN > default (PATH, luego ~/.local/bin)
         self.bin = _resolver_bin(propio or cfg.ia.cli_bin or _BIN_DEFAULT.get(self.flavor, ""))
         self.base_url = ""
+        self.modelo_real = cfg.ia.etiqueta_modelo   # qué modelo produjo la última respuesta
 
     # -- construcción del comando ------------------------------------------------
     def _build_cmd(self, system: str, schema: dict | None, model: str | None,
@@ -247,6 +248,10 @@ class CliClient(IAClient):
                 msg = str(env.get("result") or env.get("subtype") or "")
                 log.warning("%s la CLI reportó error: %s", self.tag, msg[:160])
                 return None, "rate" if _RATE_PAT.search(msg) else "other"
+            usados = env.get("modelUsage")
+            if isinstance(usados, dict) and usados:
+                # la CLI informa el modelo real (también cuando se usó el default de la cuenta)
+                self.modelo_real = "claude_cli:" + ",".join(sorted(usados))
             so = env.get("structured_output")
             if isinstance(so, (dict, list)):
                 return so, ""
@@ -276,9 +281,11 @@ class CliClient(IAClient):
                   model: str | None = None,
                   extra: dict | None = None) -> tuple[dict | list | None, str]:
         """Ejecuta la CLI; `extra` (format/temperature de la API HTTP) no aplica y se ignora."""
+        self.modelo_real = (f"{self.flavor}:{model}" if model else self.cfg.ia.etiqueta_modelo)
         data, err = self._run(messages, response_format, model)
         if err and self.cfg.ia.cli_fallback_api and self.cfg.ia.api_key:
             log.warning("%s CLI falló (%s) → fallback a la API HTTP", self.tag, err)
+            self.modelo_real = self.cfg.ia.model   # la etiqueta dice la verdad: lo hizo la API
             return CloudClient(self.cfg, tag=self.tag).chat_json(
                 messages, response_format=response_format, model=None, extra=extra)
         return data, err

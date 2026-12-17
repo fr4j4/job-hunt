@@ -29,6 +29,19 @@ La CLI de Antigravity se llama **`agy`**, no `antigravity`.
 
 Con backend CLI no hace falta `IA_API_KEY` (`cfg.ia.listo` pasa a ser verdadero).
 
+## Selección de modelo
+
+No existe selector de modelo en la web ni en Telegram: el modelo sale solo de la configuración.
+Con backend CLI se usa `IA_CLI_MODEL` (se pasa como `--model` a `claude` y a `agy`); `IA_MODEL` aplica
+solo a la API. Si `IA_CLI_MODEL` queda vacío no se manda `--model` y responde el modelo por defecto de la cuenta
+de la CLI. Nombres válidos: los que acepte `claude --model` (alias o id completo) y los de `agy models`
+(p. ej. `claude-sonnet-5-5-medium`, `gemini-4-neon-high`). Un nombre inválido hace fallar la llamada (error `other`).
+
+Trazabilidad: `ofertas.ia_model` y los reportes etiquetan el modelo real, no `IA_MODEL`:
+`claude_cli:<modelo>` (con el default, claude informa el modelo usado en su respuesta),
+`antigravity_cli:<IA_CLI_MODEL>` o `antigravity_cli:default` (agy no informa el modelo),
+y el modelo de la API si la llamada cayó al fallback.
+
 ## Contrato y errores
 
 `CliClient.chat_json` tiene la misma firma que los clientes HTTP: devuelve `(JSON|None, err_kind)`
