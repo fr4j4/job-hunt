@@ -58,7 +58,7 @@ def _extract_local_con_fallback(cfg, job, profile_desc, mercado):
 def consume_lote(conn, cfg, out_q, lote, lote_id: int, deadline: float,
                  on_result=None, apply_fn=None, drain_s: int = 120,
                  get_timeout_s: int = 30, breaker_window: int = 20,
-                 breaker_fails: int = 5, stop_event=None):
+                 breaker_fails: int = 5, stop_event=None, progreso=None):
     """Consume resultados del lote — hilo ÚNICO escritor (spec v4.1 §3.2).
 
     - Terminación POR CONTEO (A2): sale cuando recibidos == len(lote).
@@ -68,6 +68,10 @@ def consume_lote(conn, cfg, out_q, lote, lote_id: int, deadline: float,
       Timeout aislado NO cuenta; 1 éxito resetea la ventana.
     - Deadline vencido → drain acotado drain_s (120s): da chance a resultados
       ya en vuelo; lo que no llegue queda sin IA (batch nocturno, C9).
+    - Commit tras CADA oferta aplicada: el write lock de SQLite se retiene solo lo que dura
+      un UPDATE (antes, hasta cerrar el lote: minutos con IA lenta → /web y otros escritores
+      fallaban con 'database is locked').
+    - progreso(recibidos): callback opcional tras cada oferta (barra de Telegram por oferta).
     Retorna stats: dict(recibidos, ia_failures, breaker_trips, descartados).
     """
     from queue import Empty
@@ -78,6 +82,20 @@ def consume_lote(conn, cfg, out_q, lote, lote_id: int, deadline: float,
     ventana: list[str] = []   # err_kinds de los últimos N resultados
     breaker = False
     n_lote_total = len(lote)
+
+    def _cerrar_oferta():
+        """commit corto + aviso de progreso; nunca tumba el lote."""
+        if conn is not None:
+            try:
+                conn.commit()
+            except Exception as e:
+                log.warning("commit por oferta falló (continúa): %s", e)
+        if progreso:
+            try:
+                progreso(stats["recibidos"])
+            except Exception:
+                pass
+
     while stats["recibidos"] < n_lote_total:
         restante = deadline - time.time()
         if restante <= 0:
@@ -121,6 +139,7 @@ def consume_lote(conn, cfg, out_q, lote, lote_id: int, deadline: float,
         if err_kind != "":
             stats["ia_failures"] += 1
         stats["recibidos"] += 1
+        _cerrar_oferta()
     # ---- drain acotado (§3.2): resultados en vuelo del lote actual ----
     if stats["recibidos"] < n_lote_total:
         fin_drain = time.time() + drain_s
@@ -150,6 +169,7 @@ def consume_lote(conn, cfg, out_q, lote, lote_id: int, deadline: float,
             if err_kind != "":
                 stats["ia_failures"] += 1
             stats["recibidos"] += 1
+            _cerrar_oferta()
     return stats
 
 
@@ -274,8 +294,12 @@ class BatchRunner:
             deadline = time.time() + max(300, (len(lote) / n_workers) * peor_caso * 1.5)
             # modelo real: apply_ia_result lee parsed["_ia_model"] (lo pone
             # _extract_local_con_fallback) — cloud de fallback NO se etiqueta local
+            def _avance(n_lote_hechas, _n=n_lote):
+                self.phase("IA complementaria",
+                           detail=f"{st_run['hechas'] + n_lote_hechas}/{total_new} · lote {_n + 1}/{n_lotes}")
+
             st = self.consume_fn(conn, cfg, out_q, lote, n_lote, deadline,
-                                 stop_event=lote_stop)
+                                 stop_event=lote_stop, progreso=_avance)
             st_run["lots_done"] += 1 if st["recibidos"] else 0
             st_run["ia_failures"] += st["ia_failures"]
             st_run["breaker_trips"] += st["breaker_trips"]
