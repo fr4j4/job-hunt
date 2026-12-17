@@ -216,6 +216,12 @@ class CliClient(IAClient):
                    "--no-session-persistence"]
             if model or self.model:
                 cmd += ["--model", model or self.model]
+            if self.cfg.ia.cli_effort:
+                cmd += ["--effort", self.cfg.ia.cli_effort]
+            if self.cfg.ia.cli_lean:
+                # sin settings/skills/MCP/CLAUDE.md de la cuenta: medido en kali 385k → 0 tokens
+                # de cache por llamada (US$0.385 → US$0.00004 con haiku)
+                cmd += ["--setting-sources", "", "--disable-slash-commands"]
             if system:
                 cmd += ["--system-prompt", system]
             if schema:
@@ -227,6 +233,8 @@ class CliClient(IAClient):
             prompt = f"{system}\n\n{user}" if system else user
             if len(prompt.encode("utf-8")) > _ARG_MAX_STR:
                 raise ValueError("prompt demasiado largo para agy (límite de argv)")
+            # agy: el razonamiento va en el ID del modelo (-low/-medium/-high); `--effort` NO se
+            # pasa porque entra en conflicto con el sufijo (verificado: "conflicts with --effort").
             cmd = [self.bin, "--output-format", "json"]
             if model or self.model:
                 cmd += ["--model", model or self.model]

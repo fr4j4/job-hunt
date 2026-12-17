@@ -18,6 +18,8 @@ def _cfg(backend="claude_cli", key="", fallback=True):
     c.ia.cli_retries = 1
     c.ia.cli_bin = "fakeclaude"
     c.ia.cli_fallback_api = fallback
+    c.ia.cli_model = ""
+    c.ia.base_cli_model = ""
     return c
 
 
@@ -249,3 +251,41 @@ def test_lote_etiqueta_ia_model(monkeypatch):
         result=json.dumps({"ofertas": [{"idx": 0}]}), modelUsage={"claude-haiku-5-5": {}})))
     arr, err = enrich.ia_extract_lote(_cfg("claude_cli"), [{"title": "t", "description": "d"}], "perfil")
     assert err == "" and arr[0]["_ia_model"] == "claude_cli:claude-haiku-5-5"
+
+
+# ---- defaults, esfuerzo y modo liviano ----
+def test_defaults_por_backend(monkeypatch):
+    from jobhunt.config import load_config
+    for k in ("IA_CLI_MODEL", "IA_CLI_EFFORT", "IA_CLI_LEAN"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("IA_BACKEND", "claude_cli")
+    c = load_config()
+    assert (c.ia.cli_model, c.ia.cli_effort, c.ia.cli_lean) == ("claude-haiku-5-5", "medium", True)
+    assert c.ia.etiqueta_modelo == "claude_cli:claude-haiku-5-5"
+    monkeypatch.setenv("IA_BACKEND", "antigravity_cli")
+    assert load_config().ia.cli_model == "gemini-4-neon-medium"
+    monkeypatch.setenv("IA_CLI_MODEL", "gemini-4-neon-low")
+    assert load_config().ia.cli_model == "gemini-4-neon-low"
+
+
+def test_claude_effort_y_lean(monkeypatch):
+    visto = {}
+    _patch(monkeypatch, lambda cmd, **kw: visto.setdefault("cmd", cmd) and _P(0, _env(result="{}")))
+    c = _cfg("claude_cli"); c.ia.cli_effort = "medium"; c.ia.cli_lean = True
+    CliClient(c).chat_json([{"role": "user", "content": "x"}])
+    cmd = visto["cmd"]
+    assert cmd[cmd.index("--effort") + 1] == "medium"
+    assert cmd[cmd.index("--setting-sources") + 1] == "" and "--disable-slash-commands" in cmd
+    visto.clear()
+    c.ia.cli_lean = False; c.ia.cli_effort = ""
+    CliClient(c).chat_json([{"role": "user", "content": "x"}])
+    assert not {"--effort", "--setting-sources", "--disable-slash-commands"} & set(visto["cmd"])
+
+
+def test_agy_nunca_pasa_effort(monkeypatch):
+    visto = {}
+    _patch(monkeypatch, lambda cmd, **kw: visto.setdefault("cmd", cmd) and
+           _P(0, json.dumps({"status": "SUCCESS", "response": "{}"})))
+    a = _agy(); a.ia.cli_effort = "high"; a.ia.cli_model = "gemini-4-neon-medium"
+    CliClient(a).chat_json([{"role": "user", "content": "x"}])
+    assert "--effort" not in visto["cmd"]      # conflicta con el sufijo del ID

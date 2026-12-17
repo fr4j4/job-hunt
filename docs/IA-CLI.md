@@ -21,7 +21,9 @@ La CLI de Antigravity se llama **`agy`**, no `antigravity`.
 | `IA_CLAUDE_BIN` | `claude` | Ejecutable de claude (p. ej. otra instalación/cuenta). Si no se define: PATH y luego `~/.local/bin/claude` (útil bajo systemd `--user`) |
 | `IA_AGY_BIN` | `agy` | Ejecutable de agy, mismo criterio |
 | `IA_CLI_BIN` | vacío | Ruta genérica; solo se usa si no hay `IA_CLAUDE_BIN`/`IA_AGY_BIN` del backend activo |
-| `IA_CLI_MODEL` | (default de la CLI) | Ej. `claude-sonnet-5-5` para claude; ver `agy models` |
+| `IA_CLI_MODEL` | `claude-haiku-5-5` (claude) · `gemini-4-neon-medium` (agy) | Modelo; el default depende del backend. Ver `agy models` |
+| `IA_CLI_EFFORT` | `medium` | Razonamiento de claude (`--effort low\|medium\|high\|xhigh\|max`). En agy NO se pasa: el esfuerzo va en el ID del modelo (`-low/-medium/-high/-xhigh`); `--effort` junto a un ID con sufijo da error de conflicto |
+| `IA_CLI_LEAN` | `true` | claude sin settings/skills/MCP/CLAUDE.md de la cuenta (`--setting-sources "" --disable-slash-commands`). Medido en kali con haiku: US$0.385 → US$0.00004 por llamada. `false` para cargar todo |
 | `IA_CLI_TIMEOUT` | `300` | Segundos por llamada |
 | `IA_CLI_RETRIES` | `1` | Reintentos ante timeout/rate/error |
 | `IA_CLI_EXTRA_ARGS` | vacío | Args extra (shlex) añadidos al comando |
@@ -34,13 +36,12 @@ Con backend CLI no hace falta `IA_API_KEY` (`cfg.ia.listo` pasa a ser verdadero)
 
 No existe selector de modelo en la web ni en Telegram: el modelo sale solo de la configuración.
 Con backend CLI se usa `IA_CLI_MODEL` (se pasa como `--model` a `claude` y a `agy`); `IA_MODEL` aplica
-solo a la API. Si `IA_CLI_MODEL` queda vacío no se manda `--model` y responde el modelo por defecto de la cuenta
-de la CLI. Nombres válidos: los que acepte `claude --model` (alias o id completo) y los de `agy models`
+solo a la API. Si `IA_CLI_MODEL` queda vacío se usa el default del backend (ver tabla). Nombres válidos: los que acepte `claude --model` (alias o id completo) y los de `agy models`
 (p. ej. `claude-sonnet-5-5-medium`, `gemini-4-neon-high`). Un nombre inválido hace fallar la llamada (error `other`).
 
 Trazabilidad: `ofertas.ia_model` y los reportes etiquetan el modelo real, no `IA_MODEL`:
 `claude_cli:<modelo>` (con el default, claude informa el modelo usado en su respuesta),
-`antigravity_cli:<IA_CLI_MODEL>` o `antigravity_cli:default` (agy no informa el modelo),
+`antigravity_cli:<modelo>` (agy no informa el modelo: se etiqueta el configurado),
 y el modelo de la API si la llamada cayó al fallback.
 
 ## Selector de modelo en Telegram (`/modelo`)
@@ -71,7 +72,7 @@ devuelve `None`, nunca un resultado fabricado.
 
 ## Costos y cuidado
 
-- ⚠️ Costo medido en kali: una llamada mínima con `claude -p` costó ≈US$0.39 con haiku y ≈US$1.54 con sonnet-5-5 (reporta `total_cost_usd`; carga skills/MCP/CLAUDE.md de la cuenta). Un lote de ofertas con modelos caros puede salir muy caro: revisa el consumo antes de dejarlo en el daemon.
+- Costo: sin `IA_CLI_LEAN`, una llamada mínima con `claude -p` costó ≈US$0.39 con haiku y ≈US$1.54 con sonnet-5-5 (cargaba el contexto de la cuenta); con `IA_CLI_LEAN=true` (default) ≈US$0.00004 con haiku. Modelos caros (opus/sonnet/fable) no medidos en modo liviano.
 - `claude -p` carga por defecto skills/MCP/CLAUDE.md de la cuenta: una llamada trivial midió ~385k
   tokens de cache. Se ejecuta desde un directorio temporal para no cargar el repo; para recortar más
   puedes probar `IA_CLI_EXTRA_ARGS` con flags de `claude --help` (`--bare` exige `ANTHROPIC_API_KEY`).

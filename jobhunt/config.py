@@ -15,6 +15,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT := PROJECT_ROOT)
 
 
+# Modelo por defecto de cada backend CLI (esfuerzo medio); IA_CLI_MODEL o /modelo lo cambian.
+CLI_MODELO_DEFAULT = {"claude_cli": "claude-haiku-5-5", "antigravity_cli": "gemini-4-neon-medium"}
+
+
 def _env(key: str, default: str = "") -> str:
     val = os.environ.get(key, "")
     return val.strip() if val.strip() else default
@@ -148,7 +152,9 @@ class IaConfig:
     cli_bin: str = ""                # ruta genérica del binario (fallback de las dos siguientes)
     claude_bin: str = ""             # IA_CLAUDE_BIN: ejecutable de claude ("" = PATH o ~/.local/bin)
     agy_bin: str = ""                # IA_AGY_BIN: ejecutable de agy ("" = PATH o ~/.local/bin)
-    cli_model: str = ""              # modelo para la CLI ("" = el default de la CLI)
+    cli_model: str = ""              # modelo para la CLI (vacío en .env → default por backend, ver abajo)
+    cli_effort: str = "medium"       # IA_CLI_EFFORT: --effort de claude (en agy va en el ID del modelo)
+    cli_lean: bool = True            # IA_CLI_LEAN: claude sin skills/MCP/CLAUDE.md de la cuenta (≈600× más barato)
     cli_timeout: int = 300           # segundos por llamada a la CLI
     cli_retries: int = 1
     cli_extra_args: str = ""         # args extra (shlex) añadidos al comando
@@ -424,7 +430,10 @@ def load_config(env_file: Path | None = None) -> Config:
         cli_bin=_env("IA_CLI_BIN", "").strip(),
         claude_bin=_env("IA_CLAUDE_BIN", "").strip(),
         agy_bin=_env("IA_AGY_BIN", "").strip(),
-        cli_model=_env("IA_CLI_MODEL", "").strip(),
+        cli_model=_env("IA_CLI_MODEL", "").strip() or CLI_MODELO_DEFAULT.get(
+            _env("IA_BACKEND", "api").strip().lower(), ""),
+        cli_effort=_env("IA_CLI_EFFORT", "medium").strip().lower(),
+        cli_lean=_env_bool("IA_CLI_LEAN", True),
         cli_timeout=_env_int("IA_CLI_TIMEOUT", 300),
         cli_retries=_env_int("IA_CLI_RETRIES", 1),
         cli_extra_args=_env("IA_CLI_EXTRA_ARGS", "").strip(),
